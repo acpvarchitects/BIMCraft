@@ -330,3 +330,89 @@ fn in_3d_ctrl_let_go_first_moves_and_escape_gives_it_up() {
     assert_eq!(made.len(), 2);
     assert!((made[0].0.1 + 3000.0).abs() < 200.0, "{made:?} {}", h.state().status.text);
 }
+
+#[test]
+fn a_ctrl_press_held_still_copies_nothing_though_the_hand_drifts() {
+    let mut h = app(COLUMNS);
+    click(&mut h, A);
+    let (first, n) = (h.state().selection.clone(), steps(&h));
+    let a = at(&h, B);
+    press_to(&mut h, a, a + vec2(2.0, 2.0), CTRL);
+    for _ in 0..6 {
+        h.run();
+    }
+    let_go(&mut h, a + vec2(2.0, 2.0), CTRL);
+    assert_eq!((columns(&h), steps(&h)), (vec![A, B], n), "{}", h.state().status.text);
+    assert!(first.iter().all(|id| h.state().selection.contains(id)));
+    // In the 3D view too.
+    let mut h = app(TWO);
+    press(&mut h, "Default 3D View");
+    let n = steps(&h);
+    let a = h.state().screen3([4000.0, -100.0, 1500.0]);
+    press_to(&mut h, a, a + vec2(3.0, 0.0), CTRL);
+    for _ in 0..6 {
+        h.run();
+    }
+    let_go(&mut h, a + vec2(3.0, 0.0), CTRL);
+    assert_eq!((walls(&h).len(), steps(&h)), (2, n));
+}
+
+#[test]
+fn a_ctrl_drag_from_a_linked_models_wall_in_3d_copies_nothing() {
+    let mut s = Session::new();
+    s.script(r#"wall {"points": [[0,0],[8000,0]], "height": 3000}"#).unwrap();
+    let path = std::env::temp_dir().join(format!("bimcraft-ui-copy-link-{}.bimcraft", std::process::id()));
+    s.execute("save", &json!({"path": path})).unwrap();
+    let mut h = app(r#"wall {"points": [[0,6000],[8000,6000]], "height": 3000}"#);
+    h.state_mut().link_path(&path);
+    h.run();
+    let _ = std::fs::remove_file(&path);
+    press(&mut h, "Default 3D View");
+    let own = ids(&h, "wall");
+    h.state_mut().selection = own.clone();
+    h.run();
+    let on = |h: &Harness<BimApp>, y: f64| h.state().screen3([4000.0, y, 1500.0]);
+    let (a, b) = (on(&h, -100.0), on(&h, -3100.0));
+    let n = steps(&h);
+    press_to(&mut h, a, b, CTRL);
+    assert!(h.state().copy_drag.is_none(), "a linked wall isn't the project's to copy");
+    let_go(&mut h, b, CTRL);
+    assert_eq!((walls(&h).len(), steps(&h)), (1, n), "{}", h.state().status.text);
+}
+
+#[test]
+fn in_edit_group_a_ctrl_drag_from_outside_the_group_copies_nothing() {
+    let mut h = app(&format!("{COLUMNS}\ncolumn {{\"at\": [2000, 7000]}}"));
+    let all = ids(&h, "column");
+    let made = h.state_mut().run("create_group", json!({"ids": [all[0], all[1]]}));
+    assert!(made.is_some(), "{}", h.state().status.text);
+    h.state_mut().selection = ids(&h, "modelgroup");
+    h.state_mut().tab = crate::Tab::Modify;
+    h.run();
+    press(&mut h, "Edit Group");
+    click(&mut h, A);
+    assert_eq!(h.state().selection, [all[0]]);
+    let n = columns(&h).len();
+    let (a, b) = (at(&h, P2(2000.0, 7000.0)), at(&h, P2(4000.0, 8500.0)));
+    press_to(&mut h, a, b, CTRL);
+    assert!(!h.state().selection_dragged(), "a box, as from empty space");
+    let_go(&mut h, b, CTRL);
+    assert_eq!(columns(&h).len(), n);
+}
+
+#[test]
+fn a_detail_group_is_copied_up_in_a_section() {
+    let mut h = app(HIGH);
+    side(&mut h);
+    let line = ids(&h, "line")[0];
+    let made = h.state_mut().run("create_group", json!({"ids": [line]}));
+    assert!(made.is_some(), "{}", h.state().status.text);
+    h.run();
+    let n = ids(&h, "line").len();
+    let (a, b) = (at(&h, P2(1500.0, 4000.0)), at(&h, P2(1500.0, 5000.0)));
+    copy_drag(&mut h, a, b);
+    let lines = ids(&h, "line");
+    assert_eq!(lines.len(), n + 1, "{}", h.state().status.text);
+    let copy = line_ends(&h, *lines.last().unwrap());
+    assert!((copy.0.1 - 5000.0).abs() < 60.0, "{copy:?}");
+}

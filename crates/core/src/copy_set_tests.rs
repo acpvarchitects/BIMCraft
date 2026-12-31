@@ -584,6 +584,30 @@ mod family {
     }
 
     #[test]
+    fn a_plane_copied_along_itself_keeps_no_more_constraints_than_it_can_be_held_by() {
+        // Left is held by Width to Right and by EQ about the centre: its copy can take one of them, not both.
+        let s = boxed();
+        let f = &s.model.families["Box"];
+        for kv in ["Small", "Large"] {
+            let v = f.values(kv, &BTreeMap::new()).unwrap();
+            for by in [[0.0, 0.0, 700.0], [0.0, 0.0, 0.0]] {
+                let (c, dropped) = f.copies_by(&Copying { planes: vec![g(LEFT)], ..Copying::default() }, &v, by).unwrap();
+                assert_eq!(c.dimensions.len(), c.dimensions_of.len());
+                assert!(c.dimensions.iter().any(|d| d.label.as_deref() == Some("Width")), "{:?}", c.dimensions);
+                assert!(dropped >= 1 && c.dimensions.iter().all(|d| !d.equal), "{dropped} {:?}", c.dimensions);
+                let mut with = f.clone();
+                with.planes.extend(c.planes.iter().cloned());
+                with.dimensions.extend(c.dimensions.iter().cloned());
+                for t in f.types.keys() {
+                    assert!(with.solve(&f.values(t, &BTreeMap::new()).unwrap()).is_ok(), "{t} is solved with the copy in it");
+                }
+                let moving = Moving { planes: vec![c.planes[0].guid], ..Moving::default() };
+                with.move_by(&v, &moving, by).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn copying_a_plane_brings_what_is_drawn_on_it_only_where_that_is_selected_too() {
         let s = boxed();
         let f = &s.model.families["Box"];

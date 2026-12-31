@@ -791,6 +791,13 @@ impl Canvas {
         self.quick_press().is_some()
     }
 
+    /// Whether the primary button came up this frame where it went down, or within the few pixels ([`STILL`]) a hand holding
+    /// still may drift, however long it was held: a copy is not to be left on its original by it.
+    pub(crate) fn stayed(&self, ui: &Ui) -> bool {
+        let at = ui.input(|i| i.pointer.latest_pos());
+        self.lifted.zip(at).is_some_and(|((from, _), at)| (from - at).abs().max_elem() < STILL)
+    }
+
     /// Note this frame's primary press or release over a view's `response`: where it went down and
     /// when, and on a release, whether it came up within [`QUICK`].
     pub(crate) fn track(&mut self, ui: &Ui, response: &Response) {
@@ -3134,12 +3141,15 @@ impl BimApp {
             } else {
                 match d.pick(o, PICK) {
                     // With Ctrl it is added to what is selected, a member as its group, as a click with Ctrl adds it.
-                    Some(id) if crate::copying::copies(mods) => {
-                        let id = self.group_picks(&model, &[id], true).first().copied().unwrap_or(id);
-                        self.canvas.prior = self.add_to_copy(id);
-                        let base = self.snap_point(&model, level, &view, o, &[], false);
-                        Drag::Move { base }
-                    }
+                    // From one outside the group being edited it is a box, as from empty space: a click takes nothing there.
+                    Some(id) if crate::copying::copies(mods) => match self.group_picks(&model, &[id], true).first().copied() {
+                        Some(id) => {
+                            self.canvas.prior = self.add_to_copy(id);
+                            let base = self.snap_point(&model, level, &view, o, &[], false);
+                            Drag::Move { base }
+                        }
+                        None => Drag::Box(o),
+                    },
                     Some(id) => {
                         self.grab(id);
                         let base = self.snap_point(&model, level, &view, o, &[], false);
@@ -3197,6 +3207,8 @@ impl BimApp {
                 }
             } else if self.finish_drag() {
                 match drag {
+                    // Held still with Ctrl: no copy.
+                    Drag::Move { .. } if crate::copying::copies(mods) && self.canvas.stayed(ui) => {}
                     Drag::Move { base } => {
                         // Ctrl as the button comes up copies; without it, the originals move.
                         let copy = crate::copying::copies(mods);

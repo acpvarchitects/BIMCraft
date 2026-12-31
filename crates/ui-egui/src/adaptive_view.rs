@@ -88,6 +88,8 @@ struct Way {
     by: P3,
     cam: Camera,
     rect: Rect,
+    /// Where on screen the button went down.
+    press: Pos2,
 }
 
 impl Way {
@@ -551,7 +553,14 @@ pub(crate) fn show(
     let (hover, latest, mods) = ui.input(|i| (i.pointer.hover_pos().filter(|p| rect.contains(*p)), i.pointer.latest_pos(), i.modifiers));
     // The wheel and a pinch zoom toward the cursor, as in the project's 3D view; the view is drawn in points.
     let input = Input::in_points(ui, rect, &response, m.nav.modifier);
-    cam = m.nav.zoom(ui.ctx(), &input, cam, None);
+    let zoomed = m.nav.zoom(ui.ctx(), &input, cam, None);
+    // Zoomed while copies are dragged: they are taken through the view as it now is, so they stay under the pointer.
+    if zoomed != cam
+        && let Some(Drag::Copy(_, way)) = &mut m.drag
+    {
+        (way.cam, way.rect) = (zoomed, rect);
+    }
+    cam = zoomed;
     let screen_of = |cam: &Camera, p: P3| -> Option<(f64, f64, f64)> {
         let (x, y, z) = cam.project(p);
         (x.is_finite() && y.is_finite()).then_some((x, y, z))
@@ -586,21 +595,32 @@ pub(crate) fn show(
                 .map(|k| (id.clone(), k, *o))
         });
         let on_cube = Orbit::cube_rect(rect).contains(origin);
+        // With Ctrl, from any element: of those under the press the one selected already (Tab may have taken one behind), else the
+        // front one. Not where Ctrl or Alt turns the view.
+        let ctrl_on = (crate::copying::copies(mods) && !input.orbit && !input.alt)
+            .then(|| {
+                let under = shown.pick_all(&|p| screen_of(&cam, p), px(origin));
+                under.iter().find(|h| m.selection.iter().any(|id| id == h.id())).or(under.first()).cloned()
+            })
+            .flatten();
         // Else the view's navigation turns or pans it (below).
         m.drag = match (primary && !on_cube, m.tool == Draw::Modify, on_arrow) {
             (true, true, Some((id, k, o))) => Some(Drag::Axis(id, k, origin, o)),
             // With Ctrl, from any element: the selection copied, that added to it.
-            (true, true, None) if crate::copying::copies(mods) && over(&cam, origin).is_some() => over(&cam, origin).and_then(|hit| {
+            (true, true, None) if ctrl_on.is_some() => ctrl_on.and_then(|hit| {
                 let frame = m.work_plane.frame(&r, planes).unwrap_or_default();
                 let start = match &hit {
                     Picked::Point(id) => r.origin(id),
-                    _ => cam.on(px(origin), frame.origin, frame.z),
+                    // Where the press is on the line or the form itself, not on the work plane behind it.
+                    _ => shown
+                        .place(&hit, &|p| screen_of(&cam, p), &|o, n| cam.on(px(origin), o, n), px(origin))
+                        .or_else(|| cam.on(px(origin), frame.origin, frame.z)),
                 }?;
                 let prior = m.selection.clone();
                 if !prior.iter().any(|id| id == hit.id()) {
                     m.selection.push(hit.id().to_string());
                 }
-                Some(Drag::Copy(prior, Way { start, frame, by: [0.; 3], cam, rect }))
+                Some(Drag::Copy(prior, Way { start, frame, by: [0.; 3], cam, rect, press: origin }))
             }),
             (true, true, None) => match hidden.seen(&r).pick(&|p| screen_of(&cam, p), px(origin)) {
                 Some(Picked::Point(id)) if movable(d, &id) => {
@@ -692,7 +712,9 @@ pub(crate) fn show(
         }
         // Ctrl as the button comes up decides between copies and a move.
         if let Some(Drag::Copy(prior, way)) = m.drag.clone() {
-            if !way.moves() {
+            // Nor where the hand held still, drifting a pixel or two.
+            let stayed = latest.is_some_and(|at| (at - way.press).abs().max_elem() < crate::canvas::STILL);
+            if stayed || !way.moves() {
                 m.selection = prior;
             } else {
                 let keep = crate::copying::copies(crate::canvas::click_modifiers(ui)).then_some(Keep::HOST);

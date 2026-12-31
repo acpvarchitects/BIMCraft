@@ -3522,7 +3522,8 @@ impl BimApp {
             return;
         }
         // So does the selection's own drag: the first Escape gives it up, whatever Ctrl or Shift is held.
-        if self.selection_dragged() && ctx.input_mut(|i| i.pointer.primary_down() && i.consume_key(i.modifiers, Key::Escape)) {
+        // The button isn't asked for: in a view floated in a window of its own, this one's pointer doesn't know of it.
+        if self.selection_dragged() && ctx.input_mut(|i| i.consume_key(i.modifiers, Key::Escape)) {
             self.cancel_selection_drag();
             self.status = Status::default();
             return;

@@ -4,8 +4,9 @@
 //! A drag from an element with Ctrl held copies the selection to where it is let go, the element first added to the selection if
 //! it isn't in it. Ctrl as the button comes up decides: let go before it, the drag moves the originals instead. Nothing is done
 //! to the model until then, so the pointer snaps to it as it was when the drag began, the originals included. Escape gives the
-//! drag up and brings back the selection it began with; a press that comes up as quickly as a click is one, and adds the element
-//! or not as a click does. Ctrl from empty space still draws the box that adds to the selection.
+//! drag up and brings back the selection it began with (on Windows Ctrl is let go first: Ctrl+Esc is the system's); a press that
+//! comes up as quickly as a click is one, and adds the element or not as a click does; one that comes up where it went down copies
+//! nothing. Ctrl from empty space still draws the box that adds to the selection.
 //!
 //! The copies are selected, not the locks, tags and spots that came along with them (`along` in the reply of `copy`).
 use std::sync::Arc;
@@ -177,7 +178,7 @@ impl BimApp {
         }
         let (down, released) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
         if released {
-            if self.canvas.quick() {
+            if self.canvas.quick() || self.canvas.stayed(ui) {
                 self.selection = drag.prior;
                 return Step::Gone;
             }
@@ -266,6 +267,10 @@ impl BimApp {
         displaying: bool,
         pixel: &dyn Fn((f64, f64)) -> Pos2,
     ) {
+        // It is in the view the hand is in: another section beside it shows none.
+        if self.passive {
+            return;
+        }
         let by = match (self.copy_drag.as_ref().map(|d| d.place), &self.tool) {
             (Some(Place::Vertical { base, to }), _) => Some(to - base),
             (None, Tool::Move(Some(base)) | Tool::Copy(Some(base))) if !self.curtain_face_tool() => self.canvas.cursor.map(|q| q - *base),

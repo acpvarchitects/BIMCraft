@@ -2735,6 +2735,26 @@ impl BimApp {
             raise = lifted_by.map(|by| (qs, by));
         }
         let still = o.lift.is_some();
+        // What a hover lights and a click or a Ctrl+drag takes at a point, seen by a camera with a look; near lines too, or not.
+        let reach = f64::from(PICK) * f64::from(ppp);
+        let pick_in = |picker: &Option<Picker>, cam: &Camera, look3: &Look, lines: bool, at: Pos2| {
+            let (x, y) = px(at);
+            // A scope box's edges are too fine and dashed to click on their pixels: near one, it is picked, unless what the
+            // picture shows there stands in front of it.
+            let edge = view3d::box_at(&model, cam, look3, (x, y), reach)
+                .filter(|(_, z)| surface(picker, cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
+            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
+                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it; a
+                // divided surface's grid line only over its mass, and not in the middle of a cell.
+                let hit = picker.as_ref().and_then(|p| p.at(cam, x, y));
+                let under = hit.as_ref().map(|h| (h.id, surface(picker, cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
+                let line = lines.then(|| scene.line_near(&model, cam, (x, y), reach, look3, under)).flatten();
+                match line.map(|c| c.owner).filter(|id| !attaching || attach_target(&model, *id)) {
+                    Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
+                    _ => hit,
+                }
+            })
+        };
         // The hand's drag turns or pans the view (Shift and the middle button, the middle button), unless a grip or the sketch
         // holds it; the primary button boxes, in Modify (the sketch's lines while sketching). A click on the triad's end turns it too.
         let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some();
@@ -2754,7 +2774,11 @@ impl BimApp {
         {
             // With Ctrl, from anything the picture shows: the selection's copy, that element added to it.
             let ctrl = modify && crate::copying::copies(click_modifiers(ui)) && !input.orbit && !input.alt && !self.passive;
-            let copied = surface(&o.picker, &cam, origin).filter(|_| ctrl && fresh).map(|s| s.id);
+            let copied = (ctrl && fresh).then(|| {
+                let look = o.look(&model).with_section_box(reboxed.or(boxed));
+                pick_in(&o.picker, &cam, &look, scene.picks_ready(), origin).map(|h| h.id)
+            });
+            let copied = copied.flatten();
             let copied = copied.and_then(|id| crate::groups::picks(&model, &[id], scope.as_ref(), pick_mode, true).first().copied());
             if let Some(id) = copied {
                 let place = crate::copying::Place::Space { pressed: px(origin), base: None, to: None };
@@ -2811,7 +2835,6 @@ impl BimApp {
         if !box_current {
             ui.ctx().request_repaint();
         }
-        let reach = f64::from(PICK) * f64::from(ppp);
         // What a pick near the pointer looks through is made on another thread, seconds on a big model: until it is there the
         // pointer lights what its pixel shows, and never makes the window wait for it. Then what is near it shows.
         let picks_ready = scene.picks_ready();
@@ -2821,24 +2844,7 @@ impl BimApp {
         // Paint, Remove Paint and Trim act on the face under the pointer: a line has none, so a line or an edge near the pointer
         // is not picked for them. For Attach it is only where it is of what Attach takes.
         let lines_pick = picks_ready && !(paint || unpaint || trimming);
-        let pick = |picker: &Option<Picker>, at: Pos2| {
-            let (x, y) = px(at);
-            // A scope box's edges are too fine and dashed to click on their pixels: near one, it is picked, unless what the
-            // picture shows there stands in front of it.
-            let edge = view3d::box_at(&model, &cam, &look3, (x, y), reach)
-                .filter(|(_, z)| surface(picker, &cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
-            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| {
-                // A model line or an edge near the pointer is picked as in a plan, unless what the pixel shows hides it; a
-                // divided surface's grid line only over its mass, and not in the middle of a cell.
-                let hit = picker.as_ref().and_then(|p| p.at(&cam, x, y));
-                let under = hit.as_ref().map(|h| (h.id, surface(picker, &cam, at).map_or(f64::INFINITY, |s| cam.project(s.at).2)));
-                let line = lines_pick.then(|| scene.line_near(&model, &cam, (x, y), reach, &look3, under)).flatten();
-                match line.map(|c| c.owner).filter(|id| !attaching || attach_target(&model, *id)) {
-                    Some(id) if hit.as_ref().is_none_or(|h| h.id != id) => Some(Hit { id, face: "" }),
-                    _ => hit,
-                }
-            })
-        };
+        let pick = |picker: &Option<Picker>, at: Pos2| pick_in(picker, &cam, &look3, lines_pick, at);
         // The view's dimensions, as the core draws them through this camera: over the picture, whichever painter drew it, and
         // picked where they are drawn.
         let marks = active.map(|v| dims3d::marks(&model, v, &cam, &look3, dims3d::SCREEN * f64::from(ppp))).unwrap_or_default();

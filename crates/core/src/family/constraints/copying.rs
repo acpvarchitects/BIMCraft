@@ -153,6 +153,7 @@ impl Family {
     /// constraints (an Align lock, which is only a lock, not at all). The copies, and how many constraints were dropped.
     pub fn copies_by(&self, copying: &Copying, values: &BTreeMap<String, Val>, by: P3) -> Result<(Copies, usize), CopyRefused> {
         let mut out = self.copies(copying)?;
+        let inner = out.dimensions.len();
         let reporting = |l: &str| self.reporting(l);
         // Measured where the type has them, as the move of the copies does; one that can't be solved, as drawn.
         let flexed = self.flexed(values).ok();
@@ -180,7 +181,65 @@ impl Family {
             out.dimensions.push(copy);
             out.dimensions_of.push(k);
         }
+        dropped += self.ease(&mut out, inner, values);
         Ok((out, dropped))
+    }
+
+    /// This family with the copies in `out` in it, where they were copied.
+    fn with_copies(&self, out: &Copies) -> Family {
+        let mut with = self.clone();
+        with.planes.extend(out.planes.iter().cloned());
+        with.lines.extend(out.lines.iter().cloned());
+        with.model_lines.extend(out.model_lines.iter().cloned());
+        with.forms.extend(out.forms.iter().cloned());
+        with.dimensions.extend(out.dimensions.iter().cloned());
+        with
+    }
+
+    /// The constraints in `out` from its `inner`th on, those to what isn't copied, let go where the family can't be solved with
+    /// all of them: a plane copied along itself would be held twice, by its label and by EQ. They are taken in the family's order,
+    /// each kept if every type that is solved without it is solved with it; a selected one stays, measuring alone. How many went.
+    fn ease(&self, out: &mut Copies, inner: usize, values: &BTreeMap<String, Val>) -> usize {
+        if out.dimensions.len() <= inner {
+            return 0;
+        }
+        let mut with = self.with_copies(out);
+        let first = self.dimensions.len() + inner;
+        let held = with.dimensions.split_off(first);
+        let types = self.types.keys().filter_map(|t| self.values(t, &BTreeMap::new()).ok());
+        let mut types: Vec<BTreeMap<String, Val>> = std::iter::once(values.clone()).chain(types).collect();
+        types.retain(|v| with.solve(v).is_ok());
+        let solved = |f: &Family| types.iter().all(|v| f.solve(v).is_ok());
+        with.dimensions.extend(held.iter().cloned());
+        if solved(&with) {
+            return 0;
+        }
+        with.dimensions.truncate(first);
+        let mut dropped = 0;
+        let mut gone = Vec::new();
+        for (i, d) in held.into_iter().enumerate() {
+            with.dimensions.push(d);
+            if solved(&with) {
+                continue;
+            }
+            dropped += 1;
+            let Some(mut d) = with.dimensions.pop() else { continue };
+            let k = inner + i;
+            if out.selected.contains(&d.guid) && !d.alignment {
+                (d.label, d.locked, d.equal) = (None, Vec::new(), false);
+                out.dimensions[k] = d;
+            } else {
+                gone.push(k);
+            }
+        }
+        for k in gone.into_iter().rev() {
+            let d = out.dimensions.remove(k);
+            out.selected.retain(|g| *g != d.guid);
+            if k < out.dimensions_of.len() {
+                out.dimensions_of.remove(k);
+            }
+        }
+        dropped
     }
 
     /// Constraint `d`, or a dimension `selected`, between what is copied (`mapped`, each of its references on a copy: that copy's)
@@ -245,12 +304,8 @@ impl Family {
             return 0;
         }
         // The family with the copies in it where they were copied: what the constraints are measured in.
-        let mut with = self.clone();
-        with.planes.extend(out.planes.iter().cloned());
-        with.lines.extend(out.lines.iter().cloned());
-        with.model_lines.extend(out.model_lines.iter().cloned());
-        with.forms.extend(out.forms.iter().cloned());
-        with.dimensions.extend(out.dimensions.iter().cloned());
+        let with = self.with_copies(out);
+        let inner = out.dimensions.len();
         let flexed = with.flexed(values).ok();
         let seen: &Family = flexed.as_deref().unwrap_or(&with);
         let mut dropped = 0;
@@ -260,12 +315,21 @@ impl Family {
                 dropped += 1;
                 continue;
             }
+            // A lock put on beside a label takes the length the label gives now.
+            let mut d = d.clone();
+            if d.label.is_some()
+                && let Ok((_, at)) = seen.stations(&d, values)
+            {
+                d.locked
+                    .iter_mut()
+                    .for_each(|l| l.length = at.get(l.segment..).map_or(l.length, |s| (s.get(1).unwrap_or(&s[0]) - s[0]).abs()));
+            }
             let mapped: Vec<Option<DimRef>> = d.refs.iter().zip(copied).map(|(r, c)| c.then_some(*r)).collect();
-            let (copy, gone) = seen.held_past(d, &mapped, false, values, by);
+            let (copy, gone) = seen.held_past(&d, &mapped, false, values, by);
             dropped += gone;
             out.dimensions.extend(copy);
         }
-        dropped
+        dropped + self.ease(out, inner, values)
     }
 
     /// Whether what dimension `d` holds is so in the family as it stands: what it is locked to may have moved since `d` was
@@ -277,11 +341,13 @@ impl Family {
         let Ok((_, at)) = self.stations(d, values) else { return false };
         let lengths: Vec<f64> = at.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
         let near = |a: f64, b: f64| (a - b).abs() <= 1e-3;
-        let label = d.label.as_ref().filter(|l| !self.reporting(l)).and_then(|l| values.get(l));
-        d.locked.iter().all(|l| lengths.get(l.segment).is_some_and(|v| near(*v, l.length)))
+        // A label holds the length its parameter has now, whatever it was when a lock was put on it too; one the family no longer
+        // has holds nothing.
+        let label = d.label.as_ref().filter(|l| !self.reporting(l));
+        (label.is_some() || d.locked.iter().all(|l| lengths.get(l.segment).is_some_and(|v| near(*v, l.length))))
             && (!d.alignment || lengths.iter().all(|v| near(*v, 0.0)))
             && (!d.equal || lengths.iter().all(|v| near(*v, lengths[0])))
-            && label.is_none_or(|v| matches!(v, Val::Number(n) if lengths.iter().all(|x| near(*x, *n))))
+            && label.is_none_or(|l| matches!(values.get(l), Some(Val::Number(n)) if lengths.iter().all(|x| near(*x, *n))))
     }
 
     /// Whether dimension `d`'s constraints still hold once the references `moved` says (those of what is copied, by their

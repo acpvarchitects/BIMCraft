@@ -205,3 +205,42 @@ fn a_copy_dragged_onto_a_point_takes_its_place_and_from_empty_space_ctrl_still_b
     assert!(sel.contains(&first) && sel.len() == 3, "added to it: {sel:?}");
     assert_eq!(origins(&h).len(), 3);
 }
+
+#[test]
+fn a_ctrl_drag_from_a_line_above_the_work_plane_is_measured_from_the_line() {
+    let mut h = two_points();
+    let line = {
+        let ed = h.state_mut().active_family_mut().unwrap();
+        let d = ed.adaptive.as_mut().unwrap();
+        let ends: Vec<String> = [[0., 1500., 3000.], [2000., 1500., 3000.]].map(|p| d.add_point(p)).to_vec();
+        d.add_point([500., -900., 3000.]);
+        let line = d.add_chain(&ends, false).unwrap();
+        ed.modeller.selection = vec![line.clone()];
+        line
+    };
+    h.run();
+    h.run();
+    let was = origins(&h);
+    let (a, b) = (on_model(&h, [500., 1500., 3000.]), on_model(&h, [500., -900., 3000.]));
+    press_to(&mut h, a, b, CTRL);
+    let_go(&mut h, b, CTRL);
+    let now = origins(&h);
+    assert_eq!(now.len(), was.len() + 2, "{}", h.state().status.text);
+    assert_ne!(chosen(&h), [line], "the copy is selected");
+    for (p, y) in now[was.len()..].iter().zip([-900.0, -900.0]) {
+        assert!((p[2] - 3000.0).abs() < 1.0 && (p[1] - y).abs() < 30.0, "at the line's height, not twice it: {now:?}");
+    }
+}
+
+#[test]
+fn in_the_adaptive_modeller_a_ctrl_press_held_still_copies_nothing() {
+    let mut h = two_points();
+    let was = origins(&h);
+    let a = on_model(&h, was[1]);
+    press_to(&mut h, a, a + vec2(3.0, 0.0), CTRL);
+    for _ in 0..6 {
+        h.run();
+    }
+    let_go(&mut h, a + vec2(3.0, 0.0), CTRL);
+    assert_eq!(origins(&h), was);
+}

@@ -28135,7 +28135,10 @@ fn copy(s: &mut Session, p: &Value) -> R {
     let copied = duplicate_with(c, s, &ids, &Motion { map: &|q| q + by, slide: Some(by), mirror: false }, drawn, over, &opts)?;
     let mut out = copied_json(&copied);
     let copies = copied.ids;
-    lift(c, s, &copies, dz)?;
+    // What the view draws of its own went up in it already.
+    let raised: Vec<Id> =
+        copies.iter().copied().filter(|id| s.model.elements.get(*id).is_none_or(|e| s.model.annotation_plan(e).is_none())).collect();
+    lift(c, s, &raised, dz)?;
     if !made.is_empty()
         && let Some(a) = out["ids"].as_array_mut()
     {
