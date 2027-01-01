@@ -759,7 +759,19 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// 75: a ceiling's composition snapshots by phase (`Ceiling::compositions`: layers, underside offset and grid per phase); a
 /// build that reads up to 74 would leave them out of a file and draw every ceiling as its type. A file of 74 holds none and
 /// needs no step.
-pub const FORMAT: u32 = 75;
+///
+/// 76 is reserved for Parts. Until that reader lands, refuse its files before any unknown elements can be dropped.
+///
+/// 77: project revision clouds can enclose a volume or follow model elements. Earlier readers don't
+/// know the new element kind. Earlier files have no such clouds and need no step.
+pub const FORMAT: u32 = 77;
+
+fn check_reserved_format(format: u64) -> Result<(), String> {
+    if format == 76 {
+        return Err("file format 76 is reserved for Parts. Open it with a BIMCraft build that supports that format".into());
+    }
+    Ok(())
+}
 /// The most a newel at a landing runs down below it, mm.
 pub const MAX_LANDING_DROP: f64 = 3000.0;
 /// How far past the model a level reaches without an extent of its own, mm.
@@ -6167,6 +6179,9 @@ macro_rules! visit_refs {
             Element::Grid(g) => {
                 if let Some(b) = & $($m)? g.scope_box { f(b) }
             }
+            Element::RevisionCloud(c) => {
+                for g in & $($m)? c.hosts { f(g) }
+            }
             Element::ScopeBox(b) => {
                 for g in & $($m)? b.hidden_in { f(g) }
                 for g in & $($m)? b.shown_in { f(g) }
@@ -6945,6 +6960,8 @@ pub enum Element {
     FramingSystem(FramingSystem),
     /// A scope box ([`crate::scope_box`]): an outline in plan between two heights that grids, levels and views follow.
     ScopeBox(crate::scope_box::ScopeBox),
+    /// A revision region in the project, free in space or following model elements.
+    RevisionCloud(crate::revisions::ElementCloud),
     /// A dormer cut ([`crate::dormer_cut`]): a main roof opened under a dormer's roof, inside its walls.
     #[serde(rename = "dormercut")]
     DormerCut(crate::dormer_cut::DormerCut),
@@ -7250,6 +7267,7 @@ impl Element {
             Element::Spot(_) => "spot",
             Element::NorthArrow(_) => "northarrow",
             Element::ScopeBox(_) => "scopebox",
+            Element::RevisionCloud(_) => crate::revisions::CLOUD,
             Element::DormerCut(_) => crate::dormer_cut::CATEGORY,
             Element::Link(_) => "link",
             Element::PointCloud(_) => "pointcloud",
@@ -11649,6 +11667,7 @@ impl Model {
                 Err(_) => return Ok(None),
             },
         };
+        check_reserved_format(format)?;
         if !(4..=u64::from(FORMAT)).contains(&format) {
             return Ok(None);
         }
@@ -11745,6 +11764,7 @@ impl Model {
         }
         let mut v: Value = crate::memory::json(text, budget)?;
         let format = v.get("format").map_or(Some(0), Value::as_u64).ok_or("`format` must be a whole number")?;
+        check_reserved_format(format)?;
         if format > u64::from(FORMAT) {
             return Err(format!(
                 "it was saved by a newer BIMCraft (file format {format}; this one reads up to {FORMAT}): update BIMCraft to open it"
@@ -14024,6 +14044,7 @@ impl Model {
             | Element::Dimension3D(_)
             | Element::DetailView(_)
             | Element::DraftingView(_)
+            | Element::RevisionCloud(_)
             | Element::ScopeBox(_)
             | Element::Array(_)
             // It stands at the heights it came with, on no level.
@@ -19645,6 +19666,7 @@ impl Model {
                 e,
                 Element::Level(_)
                     | Element::Grid(_)
+                    | Element::RevisionCloud(_)
                     // Its name is unique among them, and it holds what is on it to it.
                     | Element::ScopeBox(_)
                     | Element::Link(_)
@@ -21024,7 +21046,7 @@ impl Model {
                 }
             }
             // Its rules, and those of what follows it, are `scope_box::check`'s, above.
-            Element::ScopeBox(_) => {}
+            Element::ScopeBox(_) | Element::RevisionCloud(_) => {}
             Element::DormerCut(c) => crate::dormer_cut::check(self, &who, c)?,
             Element::Toposurface(t) => crate::site::toposurface::check(self, &who, t)?,
             Element::NorthArrow(n) => {
